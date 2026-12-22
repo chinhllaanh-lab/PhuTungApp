@@ -54,6 +54,7 @@ fun MainScreen(
     val selectedBrand by vm.selectedBrand.collectAsState()
     val models by vm.models.collectAsState()
     val selectedModel by vm.selectedModel.collectAsState()
+    val selectedModelId = selectedModel?.id
     val selectedCategory by vm.selectedCategory.collectAsState()
     val categories by vm.categories.collectAsState()
     val parts by vm.parts.collectAsState()
@@ -219,7 +220,9 @@ fun MainScreen(
                                     icon = Icons.Default.FolderOpen,
                                     onOpen = { vm.selectCategory(category) },
                                     onDelete = {
-                                        deleteTarget = DeleteTarget.Category(selectedModel.id, category)
+                                        selectedModelId?.let {
+                                            deleteTarget = DeleteTarget.Category(it, category)
+                                        }
                                     }
                                 )
                             }
