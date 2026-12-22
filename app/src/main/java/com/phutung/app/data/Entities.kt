@@ -1,6 +1,7 @@
 package com.phutung.app.data
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -8,7 +9,9 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "brands")
 data class BrandEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String
+    val name: String,
+    @ColumnInfo(defaultValue = "''")
+    val avatarPath: String = "" // VD: avatars/brand_1.jpg
 )
 
 @Entity(
@@ -26,7 +29,9 @@ data class VehicleModelEntity(
     val brandId: Long,
     val name: String,
     val yearRange: String = "",
-    val engineCode: String = ""
+    val engineCode: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val avatarPath: String = "" // VD: avatars/model_1.jpg
 )
 
 @Entity(
@@ -42,12 +47,14 @@ data class VehicleModelEntity(
 data class PartEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val modelId: Long,
-    val category: String,          // VD: Lọc, Điện, Gioăng, Cảm biến
-    val partCode: String,          // Mã OEM / mã phụ tùng
+    val category: String,
+    val partCode: String,
     val name: String,
-    val specsJson: String = "{}",  // Lưu dạng JSON: {"Ren":"M20x1.5","Đường kính":"93mm"}
-    val equivalents: String = "",  // Mã tương đương, phân tách bằng dấu phẩy hoặc xuống dòng
-    val notes: String = ""
+    val specsJson: String = "{}",
+    val equivalents: String = "",
+    val notes: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val thumbnailPath: String = "" // Ảnh đại diện hiển thị nhanh trên thẻ
 )
 
 @Entity(
@@ -63,6 +70,6 @@ data class PartEntity(
 data class PartImageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val partId: Long,
-    val relativePath: String,      // VD: images/part_1_1734880000.jpg
+    val relativePath: String,
     val caption: String = ""
 )

@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 class PartViewModel(app: Application) : AndroidViewModel(app) {
     private val db = AppDatabase.get(app)
@@ -60,19 +61,34 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
         _searchQuery.value = q
     }
 
-    fun addBrand(name: String) = viewModelScope.launch {
-        if (name.isNotBlank()) dao.insertBrand(BrandEntity(name = name.trim()))
+    fun addBrand(name: String, avatarUri: Uri?) = viewModelScope.launch {
+        if (name.isNotBlank()) {
+            val savedAvatarPath = avatarUri?.let { saveImage(it, "avatars", "brand") }
+            if (avatarUri != null && savedAvatarPath == null) {
+                _statusMessage.value = "Không thể đọc hoặc lưu ảnh đại diện."
+                return@launch
+            }
+            val avatarPath = savedAvatarPath.orEmpty()
+            dao.insertBrand(BrandEntity(name = name.trim(), avatarPath = avatarPath))
+        }
     }
 
-    fun addModel(name: String, yearRange: String, engineCode: String) = viewModelScope.launch {
+    fun addModel(name: String, yearRange: String, engineCode: String, avatarUri: Uri?) = viewModelScope.launch {
         val b = _selectedBrand.value ?: return@launch
         if (name.isNotBlank()) {
+            val savedAvatarPath = avatarUri?.let { saveImage(it, "avatars", "model") }
+            if (avatarUri != null && savedAvatarPath == null) {
+                _statusMessage.value = "Không thể đọc hoặc lưu ảnh đại diện."
+                return@launch
+            }
+            val avatarPath = savedAvatarPath.orEmpty()
             dao.insertModel(
                 VehicleModelEntity(
                     brandId = b.id,
                     name = name.trim(),
                     yearRange = yearRange.trim(),
-                    engineCode = engineCode.trim()
+                    engineCode = engineCode.trim(),
+                    avatarPath = avatarPath
                 )
             )
         }
@@ -89,22 +105,34 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
         pendingImageUris: List<Uri>
     ) = viewModelScope.launch {
         val modelId = existing?.modelId ?: _selectedModel.value?.id ?: return@launch
-        val savedId = dao.upsertPart(
-            PartEntity(
-                id = existing?.id ?: 0,
-                modelId = modelId,
-                category = category.trim().ifBlank { "Khác" },
-                partCode = partCode.trim(),
-                name = name.trim(),
-                specsJson = specsJson.trim().ifBlank { "{}" },
-                equivalents = equivalents.trim(),
-                notes = notes.trim()
-            )
+        val part = PartEntity(
+            id = existing?.id ?: 0,
+            modelId = modelId,
+            category = category.trim().ifBlank { "Khác" },
+            partCode = partCode.trim(),
+            name = name.trim(),
+            specsJson = specsJson.trim().ifBlank { "{}" },
+            equivalents = equivalents.trim(),
+            notes = notes.trim(),
+            thumbnailPath = existing?.thumbnailPath.orEmpty()
         )
+        val savedId = if (existing == null) {
+            dao.upsertPart(part)
+        } else {
+            dao.updatePart(part)
+            existing.id
+        }
+        var thumbnailSet = false
         pendingImageUris.forEach { uri ->
-            val relPath = saveCompressedImage(uri, savedId)
+            val relPath = saveImage(uri, "images", "part_$savedId")
             if (relPath != null) {
+                if (!thumbnailSet) {
+                    dao.updatePartThumbnail(savedId, relPath)
+                    thumbnailSet = true
+                }
                 dao.insertImage(PartImageEntity(partId = savedId, relativePath = relPath))
+            } else {
+                _statusMessage.value = "Không thể đọc hoặc lưu ảnh phụ tùng."
             }
         }
     }
@@ -131,24 +159,35 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
         _statusMessage.value = null
     }
 
-    private suspend fun saveCompressedImage(uri: Uri, partId: Long): String? = withContext(Dispatchers.IO) {
-        val ctx = getApplication<Application>()
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    private suspend fun saveImage(uri: Uri, directoryName: String, filePrefix: String): String? =
+        withContext(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext null
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext null
 
-        var sample = 1
-        while (opts.outWidth / sample > 1600 || opts.outHeight / sample > 1600) sample *= 2
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@withContext null
+            var sample = 1
+            while (opts.outWidth / sample > 1600 || opts.outHeight / sample > 1600) sample *= 2
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext null
 
-        val dir = File(ctx.filesDir, "images").apply { mkdirs() }
-        val fileName = "part_${partId}_${System.currentTimeMillis()}.jpg"
-        val outFile = File(dir, fileName)
-        FileOutputStream(outFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+            val dir = File(ctx.filesDir, directoryName).apply { mkdirs() }
+            val fileName = "${filePrefix}_${System.currentTimeMillis()}_${UUID.randomUUID()}.jpg"
+            val outFile = File(dir, fileName)
+            val compressed = try {
+                FileOutputStream(outFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                }
+            } finally {
+                bmp.recycle()
+            }
+            if (!compressed) {
+                outFile.delete()
+                return@withContext null
+            }
+            "$directoryName/$fileName"
         }
-        bmp.recycle()
-        "images/$fileName"
-    }
 }

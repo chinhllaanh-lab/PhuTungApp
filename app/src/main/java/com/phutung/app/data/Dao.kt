@@ -34,6 +34,12 @@ interface PartDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPart(part: PartEntity): Long
 
+    @Update
+    suspend fun updatePart(part: PartEntity)
+
+    @Query("UPDATE parts SET thumbnailPath = :thumbnailPath WHERE id = :partId")
+    suspend fun updatePartThumbnail(partId: Long, thumbnailPath: String)
+
     @Delete
     suspend fun deletePart(part: PartEntity)
 

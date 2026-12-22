@@ -8,13 +8,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -36,6 +40,7 @@ fun MainScreen(
     val parts by vm.parts.collectAsState()
     val query by vm.searchQuery.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
+    val context = LocalContext.current
 
     var showAddBrand by remember { mutableStateOf(false) }
     var showAddModel by remember { mutableStateOf(false) }
@@ -98,7 +103,15 @@ fun MainScreen(
                         FilterChip(
                             selected = selectedBrand?.id == b.id,
                             onClick = { vm.selectBrand(b) },
-                            label = { Text(b.name) }
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AvatarImage(b.avatarPath, 28.dp)
+                                    Text(b.name)
+                                }
+                            }
                         )
                     }
                 }
@@ -113,7 +126,15 @@ fun MainScreen(
                             FilterChip(
                                 selected = selectedModel?.id == m.id,
                                 onClick = { vm.selectModel(m) },
-                                label = { Text("${m.name} ${m.yearRange}".trim()) }
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AvatarImage(m.avatarPath, 28.dp)
+                                        Text("${m.name} ${m.yearRange}".trim())
+                                    }
+                                }
                             )
                         }
                     }
@@ -126,11 +147,25 @@ fun MainScreen(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(parts, key = { it.id }) { p ->
                     Card(Modifier.fillMaxWidth().clickable { detailPart = p }) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text("${p.category} • ${p.partCode}", style = MaterialTheme.typography.labelMedium)
-                            Text(p.name, style = MaterialTheme.typography.titleMedium)
-                            if (p.equivalents.isNotBlank()) {
-                                Text("Tương đương: ${p.equivalents}", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (p.thumbnailPath.isNotBlank()) {
+                                AsyncImage(
+                                    model = File(context.filesDir, p.thumbnailPath),
+                                    contentDescription = "Ảnh ${p.name}",
+                                    modifier = Modifier.size(64.dp).clip(MaterialTheme.shapes.small),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("${p.category} • ${p.partCode}", style = MaterialTheme.typography.labelMedium)
+                                Text(p.name, style = MaterialTheme.typography.titleMedium)
+                                if (p.equivalents.isNotBlank()) {
+                                    Text("Tương đương: ${p.equivalents}", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
@@ -148,18 +183,20 @@ fun MainScreen(
     }
 
     if (showAddBrand) {
-        SimpleNameDialog(
-            title = "Thêm hãng xe",
+        AddBrandDialog(
             onDismiss = { showAddBrand = false },
-            onConfirm = { vm.addBrand(it); showAddBrand = false }
+            onConfirm = { name, avatarUri ->
+                vm.addBrand(name, avatarUri)
+                showAddBrand = false
+            }
         )
     }
 
     if (showAddModel) {
         AddModelDialog(
             onDismiss = { showAddModel = false },
-            onConfirm = { name, year, engine ->
-                vm.addModel(name, year, engine)
+            onConfirm = { name, year, engine, avatarUri ->
+                vm.addModel(name, year, engine, avatarUri)
                 showAddModel = false
             }
         )
@@ -188,13 +225,57 @@ fun MainScreen(
 }
 
 @Composable
-private fun SimpleNameDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
+private fun AvatarImage(path: String, size: Dp) {
+    val context = LocalContext.current
+    val file = remember(path) {
+        if (path.isBlank()) null else File(context.filesDir, path).takeIf { it.isFile }
+    }
+    if (file != null) {
+        AsyncImage(
+            model = file,
+            contentDescription = null,
+            modifier = Modifier.size(size).clip(CircleShape),
+            contentScale = ContentScale.Crop
+        )
+    }
+}
+
+@Composable
+private fun AddBrandDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, Uri?) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var avatarUri by remember { mutableStateOf<Uri?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { avatarUri = it }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { onConfirm(text) }) { Text("Lưu") } },
+        title = { Text("Thêm hãng xe") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tên hãng xe") },
+                    singleLine = true
+                )
+                OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
+                    Text(if (avatarUri == null) "Chọn ảnh đại diện" else "Đổi ảnh đại diện")
+                }
+                avatarUri?.let {
+                    AsyncImage(
+                        model = it,
+                        contentDescription = "Ảnh đại diện hãng xe",
+                        modifier = Modifier.size(64.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(name, avatarUri) }) { Text("Lưu") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )
 }
@@ -202,11 +283,16 @@ private fun SimpleNameDialog(title: String, onDismiss: () -> Unit, onConfirm: (S
 @Composable
 private fun AddModelDialog(
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String) -> Unit
+    onConfirm: (String, String, String, Uri?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var year by remember { mutableStateOf("") }
     var engine by remember { mutableStateOf("") }
+    var avatarUri by remember { mutableStateOf<Uri?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { avatarUri = it }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Thêm đời xe") },
@@ -215,9 +301,20 @@ private fun AddModelDialog(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Dòng/Đời xe") })
                 OutlinedTextField(value = year, onValueChange = { year = it }, label = { Text("Năm SX (VD: 2014-2020)") })
                 OutlinedTextField(value = engine, onValueChange = { engine = it }, label = { Text("Mã động cơ") })
+                OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
+                    Text(if (avatarUri == null) "Chọn ảnh đại diện" else "Đổi ảnh đại diện")
+                }
+                avatarUri?.let {
+                    AsyncImage(
+                        model = it,
+                        contentDescription = "Ảnh đại diện đời xe",
+                        modifier = Modifier.size(64.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(name, year, engine) }) { Text("Lưu") } },
+        confirmButton = { TextButton(onClick = { onConfirm(name, year, engine, avatarUri) }) { Text("Lưu") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )
 }
@@ -253,6 +350,9 @@ private fun PartEditorDialog(
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Ghi chú") })
                 OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
                     Text("Chọn ảnh (${pickedUris.size})")
+                }
+                if (pickedUris.isNotEmpty()) {
+                    Text("Ảnh đầu tiên sẽ hiển thị trên thẻ phụ tùng.")
                 }
             }
         },
