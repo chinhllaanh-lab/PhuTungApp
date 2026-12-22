@@ -11,14 +11,38 @@ interface PartDao {
     @Insert
     suspend fun insertBrand(brand: BrandEntity): Long
 
+    @Delete
+    suspend fun deleteBrand(brand: BrandEntity)
+
     @Query("SELECT * FROM vehicle_models WHERE brandId = :brandId ORDER BY name ASC")
     fun observeModels(brandId: Long): Flow<List<VehicleModelEntity>>
+
+    @Query("SELECT * FROM vehicle_models WHERE brandId = :brandId ORDER BY name ASC")
+    suspend fun getModelsForBrand(brandId: Long): List<VehicleModelEntity>
 
     @Insert
     suspend fun insertModel(model: VehicleModelEntity): Long
 
+    @Delete
+    suspend fun deleteModel(model: VehicleModelEntity)
+
+    @Query("SELECT DISTINCT category FROM parts WHERE modelId = :modelId ORDER BY category ASC")
+    fun observeCategories(modelId: Long): Flow<List<String>>
+
     @Query("SELECT * FROM parts WHERE modelId = :modelId ORDER BY category, name ASC")
     fun observePartsByModel(modelId: Long): Flow<List<PartEntity>>
+
+    @Query("SELECT * FROM parts WHERE modelId = :modelId ORDER BY category, name ASC")
+    suspend fun getPartsForModel(modelId: Long): List<PartEntity>
+
+    @Query("SELECT * FROM parts WHERE modelId = :modelId AND category = :category ORDER BY name ASC")
+    fun observePartsInCategory(modelId: Long, category: String): Flow<List<PartEntity>>
+
+    @Query("SELECT * FROM parts WHERE modelId = :modelId AND category = :category")
+    suspend fun getPartsInCategory(modelId: Long, category: String): List<PartEntity>
+
+    @Query("DELETE FROM parts WHERE modelId = :modelId AND category = :category")
+    suspend fun deletePartsInCategory(modelId: Long, category: String)
 
     @Query("""
         SELECT * FROM parts
@@ -45,6 +69,9 @@ interface PartDao {
 
     @Query("SELECT * FROM part_images WHERE partId = :partId ORDER BY id ASC")
     fun observeImages(partId: Long): Flow<List<PartImageEntity>>
+
+    @Query("SELECT * FROM part_images WHERE partId = :partId ORDER BY id ASC")
+    suspend fun getImagesForPart(partId: Long): List<PartImageEntity>
 
     @Insert
     suspend fun insertImage(image: PartImageEntity): Long

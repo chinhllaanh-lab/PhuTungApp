@@ -28,6 +28,9 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
     private val _selectedModel = MutableStateFlow<VehicleModelEntity?>(null)
     val selectedModel: StateFlow<VehicleModelEntity?> = _selectedModel
 
+    private val _selectedCategory = MutableStateFlow<String?>(null)
+    val selectedCategory: StateFlow<String?> = _selectedCategory
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
@@ -38,11 +41,21 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { b -> if (b == null) flowOf(emptyList()) else dao.observeModels(b.id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val parts: StateFlow<List<PartEntity>> = combine(_selectedModel, _searchQuery) { model, q -> model to q }
-        .flatMapLatest { (model, q) ->
+    val categories: StateFlow<List<String>> = _selectedModel
+        .flatMapLatest { model ->
+            if (model == null) flowOf(emptyList()) else dao.observeCategories(model.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val parts: StateFlow<List<PartEntity>> = combine(
+        _selectedModel,
+        _selectedCategory,
+        _searchQuery
+    ) { model, category, query -> Triple(model, category, query) }
+        .flatMapLatest { (model, category, query) ->
             when {
-                q.isNotBlank() -> dao.searchParts(q.trim())
-                model != null -> dao.observePartsByModel(model.id)
+                query.isNotBlank() -> dao.searchParts(query.trim())
+                model != null && category != null -> dao.observePartsInCategory(model.id, category)
                 else -> flowOf(emptyList())
             }
         }
@@ -51,10 +64,24 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
     fun selectBrand(b: BrandEntity?) {
         _selectedBrand.value = b
         _selectedModel.value = null
+        _selectedCategory.value = null
     }
 
     fun selectModel(m: VehicleModelEntity?) {
         _selectedModel.value = m
+        _selectedCategory.value = null
+    }
+
+    fun selectCategory(category: String?) {
+        _selectedCategory.value = category
+    }
+
+    fun navigateUp() {
+        when {
+            _selectedCategory.value != null -> selectCategory(null)
+            _selectedModel.value != null -> selectModel(null)
+            _selectedBrand.value != null -> selectBrand(null)
+        }
     }
 
     fun setSearchQuery(q: String) {
@@ -138,7 +165,48 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deletePart(part: PartEntity) = viewModelScope.launch {
+        val imagePaths = dao.getImagesForPart(part.id).map { it.relativePath }
         dao.deletePart(part)
+        deleteStoredFiles(listOf(part.thumbnailPath) + imagePaths)
+    }
+
+    fun deleteBrand(brand: BrandEntity) = viewModelScope.launch {
+        val modelsForBrand = dao.getModelsForBrand(brand.id)
+        val partsForBrand = modelsForBrand.flatMap { dao.getPartsForModel(it.id) }
+        val imagePaths = partsForBrand.flatMap { part ->
+            dao.getImagesForPart(part.id).map { it.relativePath }
+        }
+        val paths = listOf(brand.avatarPath) +
+            modelsForBrand.map { it.avatarPath } +
+            partsForBrand.flatMap { listOf(it.thumbnailPath) } +
+            imagePaths
+        dao.deleteBrand(brand)
+        deleteStoredFiles(paths)
+        if (_selectedBrand.value?.id == brand.id) selectBrand(null)
+    }
+
+    fun deleteModel(model: VehicleModelEntity) = viewModelScope.launch {
+        val partsForModel = dao.getPartsForModel(model.id)
+        val imagePaths = partsForModel.flatMap { part ->
+            dao.getImagesForPart(part.id).map { it.relativePath }
+        }
+        val paths = listOf(model.avatarPath) +
+            partsForModel.map { it.thumbnailPath } +
+            imagePaths
+        dao.deleteModel(model)
+        deleteStoredFiles(paths)
+        if (_selectedModel.value?.id == model.id) selectModel(null)
+    }
+
+    fun deleteCategory(modelId: Long, category: String) = viewModelScope.launch {
+        val partsInCategory = dao.getPartsInCategory(modelId, category)
+        val imagePaths = partsInCategory.flatMap { part ->
+            dao.getImagesForPart(part.id).map { it.relativePath }
+        }
+        val paths = partsInCategory.map { it.thumbnailPath } + imagePaths
+        dao.deletePartsInCategory(modelId, category)
+        deleteStoredFiles(paths)
+        if (_selectedCategory.value == category) selectCategory(null)
     }
 
     fun observeImages(partId: Long): Flow<List<PartImageEntity>> = dao.observeImages(partId)
@@ -157,6 +225,29 @@ class PartViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() {
         _statusMessage.value = null
+    }
+
+    private suspend fun deleteStoredFiles(paths: List<String>) {
+        val failures = withContext(Dispatchers.IO) {
+            paths.filter { it.isNotBlank() }.distinct().filter { path ->
+                val segments = path.replace('\\', '/').split('/')
+                if (
+                    segments.size != 2 ||
+                    segments[0] !in setOf("images", "avatars") ||
+                    segments[1].isBlank() ||
+                    segments[1] == "." ||
+                    segments[1] == ".."
+                ) {
+                    true
+                } else {
+                    val file = File(getApplication<Application>().filesDir, path)
+                    file.exists() && !file.delete()
+                }
+            }
+        }
+        if (failures.isNotEmpty()) {
+            _statusMessage.value = "Một số tệp ảnh không thể xóa khỏi bộ nhớ."
+        }
     }
 
     private suspend fun saveImage(uri: Uri, directoryName: String, filePrefix: String): String? =
